@@ -1,0 +1,47 @@
+server:
+  host: 127.0.0.1
+  port: 18500
+  log_level: INFO
+  debug_log: false
+
+upstream:
+  urls: [http://127.0.0.1:18499]
+  model_name: minicpm-ocr
+  advertised_models:
+    - PaddleOCR-VL
+    - PaddleOCR-VL-0.9B
+    - PaddleOCR-VL-1.5-0.9B
+    - PaddleOCR-VL-1.6-0.9B
+  max_model_len: 40960
+  prompt_reserve_tokens: 512
+  request_timeout_sec: 300
+  request_ready_timeout_sec: 60
+  retry_interval_sec: 1
+  extra_body: {}
+
+mm:
+  downsample_mode: 4x
+  max_slice_nums: 9
+
+decode:
+  temperature: 0.01
+  top_p: 0.001
+  top_k: 1
+  repetition_penalty: 1.0
+  no_repeat_ngram_size: 100
+
+routing:
+  unmapped_prompt_policy: passthrough
+  respect_client_max_tokens: false
+  strip_fields: [min_pixels, max_pixels, vllm_xargs]
+  prompt_map:
+    "OCR:": {prompt: "Text Recognition:", task: text, max_tokens: 4096}
+    "Table Recognition:": {prompt: "Table Recognition:", task: table, max_tokens: 8192}
+    "Formula Recognition:": {prompt: "Formula Recognition:", task: formula, max_tokens: 2048}
+    "Chart Recognition:": {prompt: "Chart to Table:", task: chart, max_tokens: 4096}
+    "Seal Recognition:": {prompt: "Seal Recognition:", task: seal, max_tokens: 256}
+
+postprocess:
+  truncate_repetitive: true
+  repair_latex_formula: true
+  convert_chart_otsl_to_paddlex_rows: true

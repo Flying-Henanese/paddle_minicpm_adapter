@@ -1,0 +1,7 @@
+# Merge this block into the complete pipeline YAML exported by your PaddleX version.
+SubModules:
+  VLRecognition:
+    genai_config:
+      backend: vllm-server
+      server_url: http://127.0.0.1:18500/v1
+      max_concurrency: 32
