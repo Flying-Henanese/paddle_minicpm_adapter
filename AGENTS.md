@@ -38,6 +38,7 @@
 `PP-StructureV3` 项目的虚拟环境可以复用，接入时加载 `PaddleOCR-VL` 管线配置。`scripts/start_vllm.sh` 使用 CUDA 的 `FLASH_ATTN`，昇腾上游按模型及 NPU 运行时的部署说明启动。PaddleOCR-VL 的版面模型使用 PaddleX 环境所配置的设备，MiniCPM-OCR 的识别推理由上游 vLLM 使用其分配的设备。
 
 - `load_config()` 按显式路径、`MINICPM_PROXY_CONFIG`、默认 `config.yaml` 的顺序选取配置文件。wheel 安装会提供默认配置。`MINICPM_PROXY_HOST`、`MINICPM_PROXY_UPSTREAM_URLS`、`MINICPM_PROXY_UPSTREAM_MODEL` 和 `MINICPM_PROXY_UPSTREAM_API_KEY` 覆盖对应字段。多个上游地址以逗号分隔，地址可以包含 `/v1`。
+- `MINICPM_PROXY_WORKERS` 覆盖 `server.workers`。各 worker 独立维护上游连接池、在途请求数和失败冷却状态。流式请求在上游连接关闭后释放计数。
 - 本地默认监听 `127.0.0.1:18500`，Docker 默认监听 `0.0.0.0:18500`。PaddleOCR-VL 使用 `backend: vllm-server`，`server_url` 指向**代理**的 `/v1`。容器互调时使用同一 Docker 网络中的代理服务名，例如 `http://minicpm-paddlex-proxy:18500/v1`。代理的上游地址另行配置为真实 vLLM 服务。
 - [Dockerfile](Dockerfile) 使用固定摘要的昇腾 910B CANN 9.2.2 / Ubuntu 22.04 / Python 3.12 基础镜像，支持 `linux/arm64` 和 `linux/amd64`。镜像构建依赖 `uv.lock`，发布镜像只安装运行依赖。
 

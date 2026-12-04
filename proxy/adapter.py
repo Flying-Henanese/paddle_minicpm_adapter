@@ -25,6 +25,16 @@ class AdaptedRequest:
     image_b64_bytes: int
 
 
+@dataclass(frozen=True)
+class RequestDefaults:
+    decode: dict[str, Any]
+    multimodal: dict[str, Any]
+
+    @classmethod
+    def from_config(cls, config: ProxyConfig) -> RequestDefaults:
+        return cls(config.decode.model_dump(), config.mm.model_dump())
+
+
 def clamp_max_tokens(max_tokens: int, config: UpstreamConfig) -> int:
     context_budget = max(MIN_RETRY_TOKENS, config.max_model_len - config.prompt_reserve_tokens)
     return min(max_tokens, context_budget)
@@ -34,7 +44,9 @@ def is_context_overflow(status: int, body: str, markers: list[str]) -> bool:
     return status == 400 and any(marker.lower() in body.lower() for marker in markers)
 
 
-def rewrite_chat_request(body: dict[str, Any], config: ProxyConfig) -> AdaptedRequest:
+def rewrite_chat_request(
+    body: dict[str, Any], config: ProxyConfig, defaults: RequestDefaults | None = None,
+) -> AdaptedRequest:
     messages = body.get("messages")
     if not isinstance(messages, list) or not all(isinstance(message, dict) for message in messages):
         raise ValueError("messages must be an array of message objects")
@@ -85,12 +97,13 @@ def rewrite_chat_request(body: dict[str, Any], config: ProxyConfig) -> AdaptedRe
     if config.routing.respect_client_max_tokens and client_max_tokens is not None:
         max_tokens = min(max_tokens, client_max_tokens)
     payload.pop("max_completion_tokens", None)
-    payload.update(config.decode.model_dump())
+    defaults = defaults or RequestDefaults.from_config(config)
+    payload.update(defaults.decode)
     payload.update(
         model=config.upstream.model_name,
         messages=rewritten_messages,
         max_tokens=clamp_max_tokens(max_tokens, config.upstream),
-        mm_processor_kwargs=config.mm.model_dump(),
+        mm_processor_kwargs=defaults.multimodal.copy(),
         chat_template_kwargs={"enable_thinking": False},
         stream=body.get("stream", False),
     )
@@ -102,8 +115,9 @@ def rewrite_chat_request(body: dict[str, Any], config: ProxyConfig) -> AdaptedRe
         client_max_tokens=client_max_tokens,
         image_count=len(images),
         image_b64_bytes=sum(
-            len(url.partition(",")[2]) for part in images
+            len(url) - comma - 1 for part in images
             if (url := part["image_url"]["url"]).startswith("data:")
+            and (comma := url.find(",")) >= 0
         ),
     )
 

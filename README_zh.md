@@ -25,6 +25,8 @@ bash scripts/start_proxy.sh
 
 启动脚本按锁文件安装运行依赖。代理默认监听 `127.0.0.1:18500`。`MINICPM_PROXY_UPSTREAM_URLS` 接受逗号分隔的多个地址。[`scripts/start_vllm.sh`](scripts/start_vllm.sh) 提供 CUDA 上游的 vLLM 启动参数示例。
 
+通过 `MINICPM_PROXY_WORKERS` 或 `server.workers` 设置 worker 进程数，默认 1。每个 worker 独立维护连接池和上游调度状态。`config.yaml` 中 `upstream.max_connections` 限制总连接数，默认 256，`upstream.max_keepalive_connections` 限制空闲连接数，默认 128。`upstream.failure_cooldown_sec` 控制失败节点降低调度优先级的时长，默认 5 秒，设为 0 可关闭冷却。
+
 ## 在升腾 910B 环境中使用 Docker
 
 [Dockerfile](Dockerfile) 以 Ascend CANN 9.2.2 的 910B Ubuntu 22.04、Python 3.12 镜像为基础，固定了基础镜像的多架构摘要及构建所用的 uv 版本。构建阶段从 `uv.lock` 安装运行依赖。镜像支持 `linux/arm64` 和 `linux/amd64`，在目标宿主机上构建时 Docker 默认使用宿主机架构。NPU 设备由运行模型的上游 vLLM 使用。
@@ -51,6 +53,8 @@ uv run --locked --no-dev python scripts/smoke_test.py --image sample.png
 ```
 
 `/health` 检查上游模型列表。冒烟脚本实际发送五类识别请求。
+
+用模拟上游测量代理吞吐时，运行 `uv run --locked --no-dev python scripts/bench_proxy.py --rates 50 100 200`。可添加 `--workers 2` 对比多 worker。脚本报告请求完成情况、内容差异、延迟、代理 CPU 时间和 RSS 峰值估算。
 
 ## 配置 PaddleOCR-VL
 

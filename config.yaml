@@ -3,6 +3,7 @@ server:
   port: 18500
   log_level: INFO
   debug_log: false
+  workers: 1
 
 upstream:
   urls: [http://127.0.0.1:18499]
@@ -17,6 +18,9 @@ upstream:
   request_timeout_sec: 300
   request_ready_timeout_sec: 60
   retry_interval_sec: 1
+  max_connections: 256
+  max_keepalive_connections: 128
+  failure_cooldown_sec: 5
   extra_body: {}
 
 mm:

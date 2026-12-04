@@ -2,6 +2,7 @@ import pytest
 
 from proxy.adapter import clamp_max_tokens, postprocess_response, rewrite_chat_request
 from proxy.config import load_config
+from proxy.postprocess.repeat_truncate import truncate_repetitive_content
 
 
 IMAGE = {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AA=="}}
@@ -92,8 +93,37 @@ def test_formula_repair_keeps_delimiters_and_other_choices():
     assert body["choices"][1]["message"]["content"] == "other"
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("abc" * 10 + "余数", "abc"),
+    ("标题：" + "abcdefgh" * 20, "标题："),
+    ("  " + "row\n" * 10 + "other  ", "row"),
+    ("  original\nrow  ", "  original\nrow  "),
+])
+def test_repetition_preserves_existing_cut_points(text, expected):
+    assert truncate_repetitive_content(text, min_count=1) == expected
+
+
+def test_large_otsl_table_preserves_unique_rows():
+    table = "".join(f"<fcel>样品 {row:04d}<fcel>年度统计 {row:04d}<nl>" for row in range(850))
+    body = {"choices": [{"message": {"content": table}}]}
+    assert postprocess_response(body, "table", load_config().postprocess) == []
+    assert body["choices"][0]["message"]["content"] == table
+
+
+def test_image_size_metric_preserves_urls_and_counts_only_data_payload():
+    urls = ["data:missing-comma", "data:,AA==", "https://example.com/image.png"]
+    images = [{"type": "image_url", "image_url": {"url": url}} for url in urls]
+    result = rewrite_chat_request({"messages": [{"role": "user", "content": [
+        *images, {"type": "text", "text": "OCR:"},
+    ]}]}, load_config())
+    assert result.image_count == 3
+    assert result.image_b64_bytes == 4
+    assert result.payload["messages"][0]["content"][:3] == images
+
+
 def test_configuration_environment_overrides(monkeypatch):
     monkeypatch.setenv("MINICPM_PROXY_HOST", "0.0.0.0")
+    monkeypatch.setenv("MINICPM_PROXY_WORKERS", "2")
     monkeypatch.setenv("MINICPM_PROXY_UPSTREAM_URLS", "https://one.invalid, https://two.invalid/v1")
     monkeypatch.setenv("MINICPM_PROXY_UPSTREAM_MODEL", "deployed-model")
     monkeypatch.setenv("MINICPM_PROXY_UPSTREAM_API_KEY", "example-key")
@@ -101,6 +131,7 @@ def test_configuration_environment_overrides(monkeypatch):
     config = load_config()
     upstream = config.upstream
     assert config.server.host == "0.0.0.0"
+    assert config.server.workers == 2
     assert upstream.model_name == "deployed-model"
     assert upstream.api_key.get_secret_value() == "example-key"
     assert [upstream.endpoint(url, "models") for url in upstream.urls] == [

@@ -115,7 +115,7 @@ def test_context_overflow_stops_at_floor_and_other_400s_pass_through(config):
 
 def test_network_error_fails_over_to_another_endpoint(config, monkeypatch):
     config.upstream.urls.insert(0, HttpUrl("https://unreachable.invalid"))
-    monkeypatch.setattr("proxy.app.random.shuffle", lambda urls: None)
+    monkeypatch.setattr("proxy.app.random.choice", lambda endpoints: endpoints[0])
     visited = []
 
     def upstream(request):
@@ -129,6 +129,84 @@ def test_network_error_fails_over_to_another_endpoint(config, monkeypatch):
 
     assert response.status_code == 200
     assert visited == ["unreachable.invalid", "upstream.invalid"]
+
+
+def test_failed_upstream_cools_down_then_can_recover(config, monkeypatch):
+    config.upstream.urls.insert(0, HttpUrl("https://recovering.invalid"))
+    clock = [100]
+    monkeypatch.setattr("proxy.app.time", type("Clock", (), {"monotonic": lambda: clock[0]}))
+    monkeypatch.setattr("proxy.app.random.choice", lambda endpoints: endpoints[0])
+    visited = []
+
+    def upstream(request):
+        visited.append(request.url.host)
+        if request.url.host == "recovering.invalid" and clock[0] == 100:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"choices": []})
+
+    with TestClient(create_app(config, transport=httpx.MockTransport(upstream))) as client:
+        assert client.post(CHAT, json=REQUEST).status_code == 200
+        assert client.post(CHAT, json=REQUEST).status_code == 200
+        clock[0] += config.upstream.failure_cooldown_sec + 1
+        assert client.post(CHAT, json=REQUEST).status_code == 200
+
+    assert visited == ["recovering.invalid", "upstream.invalid", "upstream.invalid", "recovering.invalid"]
+
+
+def test_live_stream_counts_as_in_flight_until_closed(config, monkeypatch):
+    config.upstream.urls.insert(0, HttpUrl("https://streaming.invalid"))
+    monkeypatch.setattr("proxy.app.random.choice", lambda endpoints: endpoints[0])
+
+    async def check_routing():
+        entered = asyncio.Event()
+        finish = asyncio.Event()
+        visited = []
+
+        class Events(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                entered.set()
+                await finish.wait()
+                yield b"data: [DONE]\n\n"
+
+        def upstream(request):
+            visited.append(request.url.host)
+            if json.loads(request.content)["stream"]:
+                return httpx.Response(200, stream=Events())
+            return httpx.Response(200, json={"choices": []})
+
+        app = create_app(config, transport=httpx.MockTransport(upstream))
+        async with app.router.lifespan_context(app), asyncio.timeout(2), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://proxy",
+        ) as client:
+            async with asyncio.TaskGroup() as group:
+                streamed = group.create_task(client.post(CHAT, json={**REQUEST, "stream": True}))
+                await entered.wait()
+                assert (await client.post(CHAT, json=REQUEST)).status_code == 200
+                finish.set()
+            assert streamed.result().content == b"data: [DONE]\n\n"
+            assert (await client.post(CHAT, json=REQUEST)).status_code == 200
+
+        assert visited == ["streaming.invalid", "upstream.invalid", "streaming.invalid"]
+
+    asyncio.run(check_routing())
+
+
+@pytest.mark.parametrize("large_integer", [2**70 + 1, 10**400])
+def test_json_round_trip_preserves_large_integers(config, large_integer):
+    def upstream(request):
+        assert json.loads(request.content)["seed"] == large_integer
+        return httpx.Response(200, json={"choices": [], "seed": large_integer})
+
+    with TestClient(create_app(config, transport=httpx.MockTransport(upstream))) as client:
+        assert client.post(CHAT, json={**REQUEST, "seed": large_integer}).json()["seed"] == large_integer
+        body = b"\xef\xbb\xbf" + json.dumps({**REQUEST, "seed": large_integer}).encode()
+        assert client.post(CHAT, content=body).json()["seed"] == large_integer
+
+
+def test_json_decoder_rejects_invalid_utf8_and_nonfinite_constants(config):
+    with TestClient(create_app(config, transport=httpx.MockTransport(lambda _: httpx.Response(200)))) as client:
+        assert client.post(CHAT, content=b'{"text":"\xff"}').status_code == 400
+        assert client.post(CHAT, content=b'{"text": NaN}').status_code == 400
 
 
 def test_streaming_retries_before_forwarding_events_and_closes_upstream(config):

@@ -22,6 +22,7 @@ class ServerConfig(ConfigSection):
     port: int = Field(default=18500, ge=1, le=65535)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     debug_log: bool = False
+    workers: PositiveInt = 1
 
 
 class UpstreamConfig(ConfigSection):
@@ -34,6 +35,9 @@ class UpstreamConfig(ConfigSection):
     request_timeout_sec: float = Field(default=300, gt=0, allow_inf_nan=False)
     request_ready_timeout_sec: float = Field(default=60, ge=0, allow_inf_nan=False)
     retry_interval_sec: float = Field(default=1, gt=0, allow_inf_nan=False)
+    max_connections: PositiveInt = 256
+    max_keepalive_connections: PositiveInt = 128
+    failure_cooldown_sec: float = Field(default=5, ge=0, allow_inf_nan=False)
     context_overflow_markers: list[NonEmpty] = Field(
         default_factory=lambda: ["maximum context length"], min_length=1
     )
@@ -105,8 +109,12 @@ def load_config(path: str | Path | None = None) -> ProxyConfig:
         data = yaml.safe_load(config_file)
     config = ProxyConfig.model_validate(data)
 
+    server = config.server.model_dump()
     if host := os.environ.get("MINICPM_PROXY_HOST"):
-        config.server.host = host
+        server["host"] = host
+    if workers := os.environ.get("MINICPM_PROXY_WORKERS"):
+        server["workers"] = workers
+    config.server = ServerConfig.model_validate(server)
 
     upstream = config.upstream.model_dump()
     if urls := os.environ.get("MINICPM_PROXY_UPSTREAM_URLS"):
